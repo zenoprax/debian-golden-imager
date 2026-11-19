@@ -1,6 +1,6 @@
 # Debian Preceder
 
-_Debian Preceder_ is a set of scripts that will remaster a Debian 13 amd64 netinst ISO to allow for an unattended installation on bare-metal or as a VM without requiring `cloud-init` or Terraform.
+_Debian Preceder_ is a set of scripts that will remaster a Debian 13 ISO to allow for an unattended installation on bare-metal or as a VM without requiring `cloud-init` or Terraform.
 It **precedes** the officially documented [pre-seeding process](https://www.debian.org/releases/stable/amd64/apb.en.html) by modifying the initrd to allow for a completely hands-off installation.
 
 ## Try it out
@@ -99,6 +99,8 @@ cp ~/.ssh/$YOUR_KEY.pub config/ssh/
 ```
 
 `init.sh` regenerates `config/ssh/authorized_keys` from every readable `*.pub` file in that directory on each run, so do not edit `authorized_keys` by hand.
+If no keys are found but the `authorized_keys` file exists it will be used after a 30 second delay.
+Keys and the `authorized_keys` file are ignored by default in `.gitignore`.
 
 ### build.sh
 
@@ -114,7 +116,7 @@ cp ~/.ssh/$YOUR_KEY.pub config/ssh/
 > [!NOTE]
 > If the signature or key cannot be retrieved, or `gpg` and `gpgv` are missing, the script asks whether to continue without signature verification.
 
-> [!DANGER]
+> [!WARNING]
 > If a signature *fails* the script will abort and you should treat it as a genuine security risk until you can correctly validate the ISO and checksum.
 
 Pass `--skip-signing` to `scripts/fetch.sh` or `scripts/build.sh` to skip signature retrieval and verification entirely.
