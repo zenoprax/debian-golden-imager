@@ -1,0 +1,89 @@
+[settings]
+# The pypi backend uses uvx to install Python tools without pipx.
+# uvx (from uv) runs Python tools in isolated environments, similar to npx.
+# This avoids needing pipx or system-wide pip installs for ansible-core.
+# Justification: uv 0.13.12 is a stable release with uvx support; it's fast,
+# reliable, and isolates Python tooling from the system.
+pypi.uvx = true
+
+[tools]
+# Packer 1.16.3 — last release before HCP Packer cloud features
+packer = "1.16.3"
+
+# Provides uvx for running Python tools without pipx.
+# 0.13.x is a stable series with full uvx support.
+uv = "0.13"
+
+# 2.22.x is a stable maintenance release with Python 3.10+ support.
+ansible-core = "2.22"
+
+[tasks.default]
+description = "List the available tasks."
+run = "mise tasks"
+
+[tasks.build-iso]
+description = "Build the autoinstaller ISO."
+run = "./iso-builder/build.sh"
+
+[tasks.build-qcow2]
+description = "Build the golden QCOW2 from an existing ISO."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+. ./config/debian.env
+./vm-builder/render-packer-template.sh
+rm -rf -- "$PACKER_STAGING_DIR"
+packer init "$PACKER_HCL"
+packer build "$PACKER_HCL"
+mkdir -p -- "$BUILD_DIR"
+mv -- "$PACKER_STAGING_DIR/$QCOW2_NAME" "$BUILD_DIR/$QCOW2_NAME"
+rm -rf -- "$PACKER_STAGING_DIR"
+"""
+
+[tasks.build-all]
+description = "Build the ISO, then the QCOW2."
+run = ["mise run build-iso", "mise run build-qcow2"]
+
+[tasks.start-vm]
+description = "Start the test VM from the golden QCOW2."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+set -a
+. ./config/debian.env
+set +a
+ansible-galaxy collection install -r vm-builder/requirements.yml
+ansible-playbook -i localhost, "$ANSIBLE_PLAYBOOK"
+"""
+
+[tasks.stop-vm]
+description = "Stop the test VM gracefully."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+. ./config/debian.env
+virsh -c "qemu:///session" shutdown "$VM_NAME"
+"""
+
+[tasks.expunge-vm]
+description = "Erase all traces of the test VM."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+. ./config/debian.env
+virsh -c "qemu:///session" destroy "$VM_NAME"
+rm -f -- "$HOME/.local/share/libvirt/images/$VM_NAME.qcow2"
+virsh -c "qemu:///session" undefine "$VM_NAME"
+"""
+
+[tasks.clean]
+description = "Remove built images and the unpack tree (keeps iso-src)."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+. ./config/debian.env
+rm -rf -- "$PACKER_STAGING_DIR" "$PACKER_HCL" "$OUTPUT_ISO" "$BUILD_DIR/$QCOW2_NAME" "$XORRISO_DIR"
+"""
+
+[tasks.clean-all]
+description = "Remove everything, including the downloaded ISO."
+run = """#!/usr/bin/env bash
+set -euo pipefail
+. ./config/debian.env
+rm -rf -- "$BUILD_DIR"
+"""

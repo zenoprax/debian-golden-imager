@@ -1,8 +1,4 @@
-.build
-.cache
-*.iso
-SHA256SUMS
-SHA256SUMS.sign
-signing-key.asc
-authorized_keys
-*.pub
+build-*/
+config/authorized_keys
+*.pem
+*.key

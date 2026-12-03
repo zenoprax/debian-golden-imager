@@ -1,183 +1,224 @@
-# Debian Preceder
+# debian-golden-imager
 
-_Debian Preceder_ is a set of scripts that will remaster a Debian 13 ISO to allow for an unattended installation on bare-metal or as a VM without requiring `cloud-init` or Terraform.
-It **precedes** the officially documented [pre-seeding process](https://www.debian.org/releases/stable/amd64/apb.en.html) by modifying the initrd to allow for a completely hands-off installation.
+A unified builder for Debian unattended-install ISOs and golden QCOW2 images, with integrated test VM management.
 
-## Try it out
+## Overview
 
-1. clone this repo
-2. copy your `$SSH_PUBLIC_KEY.pub` to `.config/ssh`
-2. `sudo ./scripts/build.sh`
-3. boot the generated Debian 13 ISO in a VM
-4. watch it take over the entire machine and reboot
-5. `ssh ansible@$HOST -i $SSH_PRIVATE_KEY` to access remotely
+This project combines two workflows:
 
-## Assumptions and Requirements
+1. **ISO builder** — Creates a Debian netinst ISO with an initrd-embedded preseed for a fully unattended install on bare metal or in a VM.
+   The output is the *autoinstaller* ISO.
+2. **VM builder** — Uses Packer to turn the autoinstaller ISO into a *golden* QCOW2 image, then Ansible to launch a test VM from it.
 
-The following assumptions are made:
-- You have internet access on the builder and for the install target.
-- You can run the build as root with `sudo -E`; the initrd repack uses `cpio` to create device nodes.
-- No UEFI support is required.
-- Debian can auto-select the disk and partition layout automatically without confirmation *and automatically destroy pre-existing partitions as needed*.
-- You have at least one SSH public key for accessing the system post-install.
+Both workflows share `config/debian.env` and a versioned `build-<version>/` tree.
+Run them independently or chain them together.
 
-If you use Debian to build the ISO you will likely only be missing the following:
-- `xorriso`
-- `curl`
-- `gnupg`
+You can customize the base image however you prefer by using `./iso-builder/post_install.sh` as the entrypoint.
+This script is invoked after the initial installation but before the creation of the QCOW2.
 
-Many other utilities are needed but will already be installed on most systems:
-`gzip cpio sha256sum find sed mktemp`
+## Prerequisites
 
-> [!WARNING]
-> Ensure that the hard drive is the first boot device otherwise you will end up in a loop of installation and reboots.
+This project uses `mise` to install the pinned `packer`, `uv`, and `ansible-core` and provide task runners.
+You can bypass this by installing the tools yourself and inspecting the commands in `mise.toml`.
 
-## Intended Installed State
+### ISO build
 
-The goal is to perform the fewest operations needed to bootstrap a secure installation for remote management over SSH.
-Ansible is the expected configuration tool but the system is perfectly usable for manual interactive use.
+- `xorriso`, `curl`, `gnupg`, `gzip`, `cpio`, `sha256sum`, `find`, `sed`, `mktemp`
+- `sudo`, used only for the initrd extract and repack; the rest runs as your user
 
-Security-minded defaults:
-1. password login is disabled for `root` and for the default user
-2. SSH login is disabled for `root`
-3. `root` may only be accessed via `sudo` or persistently through `sudo su`
-4. "netinst" is the smallest ISO available; all packages upgraded during install
-5. only `sudo`, `python3`, and `openssh-server` are added to allow for remote management.
-6. The `SHA256SUMS` file is signature-verified with `gpgv` using Debian's signing key; the checksum, signature, and key are cached in `CACHE_DIR` after download over TLS.
-7. No unique information is encoded into the ISO other than the name of the non-root user and the *public* key for SSH access.
+### VM build and test
 
-The final payload to be added to the ISO's `initrd` includes:
-- `preseed.cfg` which contains all the answers needed for automatic installation
-- `debian.env` which supplies the DEBIAN_USER variable.
-- `post_install.sh` which performs the final steps of SSH key management
-- `authorized_keys` which contains one or more SSH public keys for the non-root user
+- `community.libvirt` from `vm-builder/requirements.yml`, installed by `mise run start-vm`
+- Packer's QEMU plugin, installed by `packer init`
+- QEMU/KVM, libvirt client tools, `virt-install`, `qemu-img`, `passt`
+- `virt-viewer` is optional, for a graphical console
 
-Only `authorized_keys` will remain on the target system after installation.
+## Quick start
+
+Once you have the cloned the repo and have installed necessary programs described above you can invoke the following commands from within the project root:
+
+```bash
+# 1. Install the pinned tools
+mise trust
+mise install
+
+# 2. Supply at least one public key you trust and set the matching private key
+cat ~/.ssh/id_ed25519.pub > config/authorized_keys
+SSH_PRIVATE_KEY_FILE="$HOME/.ssh/id_ed25519"
+
+# 3. Build the ISO and the QCOW2 image
+mise run build-all
+
+# 4. Start and connect to the VM using the default username and port
+mise run start-vm
+ssh -i $SSH_PRIVATE_KEY_FILE -p 2222 ansible@localhost
+```
+
+## Security notes
+
+- The ISO embeds the non-root username and the public keys from `config/authorized_keys`.
+- Root password login and root SSH login are disabled.
+- Root access is only via `sudo` from the configured user.
+- The source ISO checksum is verified against Debian's signed SHA256SUMS.
+- Private keys never leave your machine; never commit them.
 
 ## Configuration
 
-`config/debian.env` contains all the variables that can be configured (other than SSH keys).
-It contains reasonable defaults for Debian managed by a generic `ansible` non-root user.
-Edit the file to change the defaults, or prefix a run with exported values:
+Override any of the following at runtime via environment variables.
 
-```sh
-DEBIAN_USER=deploy BOOT_TIMEOUT=60 sudo -E ./scripts/build.sh
+| Variable               | Default                                                    | Description                |
+| ---------------------- | ---------------------------------------------------------- | -------------------------- |
+| `DEB_VERSION`          | `13.0.0`                                                   | Debian release version     |
+| `BUILD_DIR`            | `build-13.0.0`                                             | Versioned output directory |
+| `ISO_SRC_DIR`          | `build-13.0.0/iso-src`                                     | ISO and verification data  |
+| `XORRISO_DIR`          | `build-13.0.0/.xorriso`                                    | Unpacked ISO work tree     |
+| `SKIP_SIGNING`         | `false`                                                    | Skip GPG signature verify  |
+| `DEBIAN_USER`          | `ansible`                                                  | Non-root user in the image |
+| `SSH_PRIVATE_KEY_FILE` | `~/.ssh/id_ed25519_ansible`                                | Packer/Ansible SSH key     |
+| `ANSIBLE_PLAYBOOK`     | `vm-builder/test-vm.yml`                                   | Ansible playbook for test  |
+| `VM_NAME`              | `debian-13.0.0-amd64-golden-test`                          | Test VM name               |
+| `SSH_HOST_PORT`        | `2222`                                                     | Host port for guest SSH    |
+
+The remaining variables in `config/debian.env` are either derived from the above, hardcoded paths, or internal constants (e.g., `DEB_ARCH=amd64`, `DEB_ISO_TYPE=netinst`, `BOOT_TIMEOUT=5`).
+
+### SSH keys
+
+Add at least one valid public key to `config/authorized_keys` before building; `mise run build-iso` rejects private key material, malformed files, and an empty file.
+The ISO build copies it into the initrd, and `post_install.sh` installs it as the non-root user's `~/.ssh/authorized_keys`.
+
+Packer and Ansible need the matching private key (default location: `~/.ssh/id_ed25519_ansible`).
+Override that path in `config/debian.env`.
+
+## Tasks
+
+`mise.toml` pins the toolchain and defines every task.
+Run `mise tasks` to list them and `mise run <task>` to execute one.
+
+| Task          | Description                          | Notes                             |
+| ------------- | ------------------------------------ | --------------------------------- |
+| `build-iso`   | Build the autoinstaller ISO          | sudo for the initrd step          |
+| `build-qcow2` | Build the golden QCOW2               | Needs the ISO                     |
+| `build-all`   | Build the ISO, then the QCOW2        | `build-iso`, then `build-qcow2`   |
+| `start-vm`    | Start the test VM from the QCOW2     | Needs the QCOW2                   |
+| `stop-vm`     | Stop the test VM gracefully          |                                   |
+| `expunge-vm`  | Erase all traces of the test VM      |                                   |
+| `clean`       | Remove built images and unpack tree  | Keeps `iso-src/`                  |
+| `clean-all`   | Remove the versioned build directory | Deletes `build-*`                 |
+
+## Workflow details
+
+### ISO build (`mise run build-iso`)
+
+1. Validates the tools, preseed, post-install script, `DEBIAN_USER`, and `authorized_keys`.
+2. Downloads and caches the ISO, checksums, signature, and key and verifies them.
+3. Unpacks the ISO, injects the preseed, post-install script, and `authorized_keys` into the initrd, and then rebuilds the ISO.
+
+The initrd step runs through `sudo` because the archive contains device nodes (`dev/console`, `dev/null`).
+The rest of the build runs as your user, so the build directory stays writable for `build-qcow2`.
+
+Example output: `build-13.0.0/debian-13.0.0-amd64-autoinstaller.iso`
+
+The ISO boots directly into the "Automated install" entry, installs unattended, and configures SSH and sudo for `DEBIAN_USER`.
+
+### QCOW2 build (`mise run build-qcow2`)
+
+Requires a previously built ISO.
+Run `mise run build-iso` first, or use `mise run build-all` to chain both.
+
+1. `vm-builder/render-packer-template.sh` renders `build-13.0.0/debian.pkr.hcl` with the ISO checksum.
+2. `packer build` boots the ISO in QEMU, waits for SSH, shuts down, and writes the QCOW2 into `build-13.0.0/`.
+
+Example output: `build-13.0.0/debian-13.0.0-amd64-golden.qcow2`
+
+### Test VM (`mise run start-vm`)
+
+This is optional.
+The QCOW2 will only complete successfully if SSH access was established.
+The "Test VM" is provided as functional demonstration for further integration with Ansible and testing with Molecule.
+
+1. Installs the collections pinned in `vm-builder/requirements.yml`.
+2. Copies the golden QCOW2 to `~/.local/share/libvirt/images/`.
+3. Creates a qcow2 overlay for the test VM.
+4. Defines and starts the libvirt guest using `qemu:///session`, so no sudo is needed.
+5. Forwards host port 2222 to guest SSH with `passt`.
+6. Waits for SSH.
+
+If invoked as `VM_NAME=deb-autotest mise run start-vm` and (if using SSH, with `$SSH_PRIVATE_KEY_FILE` set) you can connect via:
+
+- SSH: `ssh -i $SSH_PRIVATE_KEY_FILE -p 2222 ansible@localhost`
+- Console: `virsh -c qemu:///session console deb-autotest`
+- GUI: `virt-viewer -c qemu:///session deb-autotest`
+
+The golden QCOW2 is never modified; the overlay `$VM_NAME.qcow2` is the mutable layer.
+Run `mise run stop-vm` then `mise run expunge-vm` to remove it, then start again with a new `VM_NAME`.
+
+## Directory structure
+
+```
+.
+├── config/
+│   ├── debian.env                 # shared configuration
+│   └── authorized_keys            # trusted public keys (gitignored)
+├── iso-builder/
+│   ├── build.sh                   # orchestrator
+│   ├── check.lib.sh               # check orchestration
+│   ├── check-deps.lib.sh          # dependency & privilege checks
+│   ├── check-content.lib.sh       # content validation (preseed, keys, scripts)
+│   ├── clean.lib.sh               # clean functions (unpack tree, artifacts, all)
+│   ├── fetch.lib.sh               # fetch orchestration
+│   ├── fetch-cache.lib.sh         # download & caching
+│   ├── fetch-verify.lib.sh        # GPG signature & checksum verification
+│   ├── build.lib.sh               # build orchestration
+│   ├── build-unpack.lib.sh        # ISO unpack
+│   ├── build-initrd.lib.sh        # initrd inject & repack
+│   ├── build-boot.lib.sh          # isolinux boot config
+│   ├── build-rebuild.lib.sh       # ISO rebuild with xorriso
+│   ├── preseed.cfg                # preseed template
+│   └── post_install.sh            # runs in the installed system
+├── vm-builder/
+│   ├── render-packer-template.sh
+│   ├── debian.pkr.hcl.template
+│   ├── requirements.yml           # Ansible collection pins
+│   └── test-vm.yml                # Packer + Ansible test VM
+└── build-13.0.0/                  # generated (gitignored)
+    ├── iso-src/                   # ISO, SHA256SUMS, signature, signing key
+    ├── .xorriso/                  # transient unpack tree
+    ├── .packer/                   # transient Packer staging
+    ├── debian.pkr.hcl             # rendered Packer template
+    ├── debian-13.0.0-amd64-autoinstaller.iso
+    └── debian-13.0.0-amd64-golden.qcow2
 ```
 
-Use `sudo -E` rather than plain `sudo` so those values survive the privilege change.
-Plain `sudo` resets the environment, so the file defaults are used instead.
+Each Debian version gets its own `build-<version>/` directory, so multiple versions can coexist.
 
-- `DEB_VERSION` - Debian release used in download URLs, artifact names, and the cache subdirectory.
-- `CACHE_DIR` - base cache directory; artifacts live in `CACHE_DIR/DEB_VERSION` (default `.cache`).
-- `INPUT_ISO` - local ISO path in the versioned cache directory.
-- `ISO_URL` - download URL used when `INPUT_ISO` is missing.
-- `CHECKSUM_FILE` - local checksum path in the versioned cache directory, reused when readable.
-- `CHECKSUM_URL` - download URL used when `CHECKSUM_FILE` is missing.
-- `SIGNATURE_FILE` - local detached signature path in the versioned cache directory, reused when readable.
-- `SIGNATURE_URL` - download URL used when `SIGNATURE_FILE` is missing.
-- `SIGNING_KEY_FILE` - local signing key path in the versioned cache directory, reused when readable.
-- `SIGNING_KEY_URL` - download URL used when `SIGNING_KEY_FILE` is missing.
-- `SKIP_SIGNING` - set to `true` to skip signature retrieval and verification by default; the `--skip-signing` option does the same for one run.
-- `SSH_DIR` - directory holding `*.pub` sources and the generated `authorized_keys` (default `config/ssh`).
-- `DEBIAN_USER` - user created in the installed system.
-- `PRESEED` - preseed template containing the `@DEBIAN_USER@` placeholder.
-- `AUTHORIZED_KEYS` - SSH public key embedded in the ISO.
-- `POST_INSTALL` - script run inside the installed system.
-- `OUTPUT_ISO` - built ISO filename.
-- `BUILD_DIR` - directory used while unpacking the ISO.
-- `BOOT_TIMEOUT` - isolinux timeout in seconds (default 5).
+## Troubleshooting
 
-## Usage
+### SSH
 
-### SSH Keys
+Ensure `config/authorized_keys` contains at least one valid public key and no private key block.
+Ensure that `SSH_PRIVATE_KEY_FILE` has been set correctly.
 
-You must provide at least one SSH public key before running the build script.
-Copy your keys into `config/ssh/`:
+### Checksum mismatch
 
-```sh
-cp ~/.ssh/$YOUR_KEY.pub config/ssh/
+Delete the versioned source directory and re-run to force a fresh download:
+
+```bash
+rm -rf build-13.0.0/iso-src
+mise run build-iso
 ```
 
-`init.sh` regenerates `config/ssh/authorized_keys` from every readable `*.pub` file in that directory on each run, so do not edit `authorized_keys` by hand.
-If no keys are found but the `authorized_keys` file exists it will be used after a 30 second delay.
-Keys and the `authorized_keys` file are ignored by default in `.gitignore`.
+### Signature verification failed
 
-### build.sh
+Treat it as a security risk.
+Verify the ISO manually or delete the versioned source directory and retry.
 
-`sudo -E ./scripts/build.sh` calls the individual scripts in the correct order.
+### Packer ISO checksum mismatch
 
-1. `init.sh` populates `config/ssh/authorized_keys`.
-2. `check.sh` performs some basic error checks and validation.
-3. `fetch.sh` populates `CACHE_DIR`, reusing the ISO, checksum, signature, and key when they are readable and downloading missing ones from their URLs.
-    - It verifies the checksum file with `gpgv` unless `--skip-signing` is used, then checks the ISO against the checksum.
-4. `build.sh` itself then executes its own tasks: extract the ISO, inject the payload, and rebuild for deployment.
-    - `clean.sh` is executed before and after the build; it removes `BUILD_DIR` but leaves `CACHE_DIR` intact.
+Run `./vm-builder/render-packer-template.sh` to inspect the rendered template.
+Make sure `mise run build-iso` completed first.
 
-> [!NOTE]
-> If the signature or key cannot be retrieved, or `gpg` and `gpgv` are missing, the script asks whether to continue without signature verification.
+### Test VM will not start
 
-> [!WARNING]
-> If a signature *fails* the script will abort and you should treat it as a genuine security risk until you can correctly validate the ISO and checksum.
-
-Pass `--skip-signing` to `scripts/fetch.sh` or `scripts/build.sh` to skip signature retrieval and verification entirely.
-
-
-### The late_command
-
-This is a custom hook that is run after the Debian installation is ending.
-`d-i preseed/late_command` performs two tasks:
-1. copies `post_install.sh`, `authorized_keys`, and `debian.env` from the initrd into `/root` of the new system
-2. Executes `sh /root/post_install.sh` which creates the `DEBIAN_USER` account's SSH directory, installs the key, and adds a passwordless sudo rule.
-
-## Script flow
-
-```mermaid
-flowchart TD
-
-    Abort(["Abort"])
-
-    subgraph CHECK["check.sh"]
-        CheckEntry["Source config/debian.env and call init.sh"] --> PubQ{"readable *.pub files in SSH_DIR?"}
-        PubQ -->|yes| Merge["Truncate authorized_keys and append all *.pub keys"]
-        PubQ -->|no| Keep["Leave authorized_keys unchanged"]
-        Merge --> KeyQ{"AUTHORIZED_KEYS readable?"}
-        Keep --> KeyQ
-        KeyQ -->|no| Abort
-        KeyQ -->|yes| Valid{"Preseed, keys, user and post-install valid?"}
-    end
-
-    subgraph FETCH["fetch.sh"]
-        FetchEntry["Ensure CACHE_DIR exists"] --> SumQ{"CHECKSUM_FILE readable?"}
-        SumQ -->|yes| SigQ{"Skip signing?"}
-        SumQ -->|no| SumDL["Download SHA256SUMS into CACHE_DIR"]
-        SumDL --> SigQ
-        SigQ -->|yes| IsoQ{"INPUT_ISO readable?"}
-        SigQ -->|no| Sig["Reuse or download signature and key, dearmor, verify with gpgv"]
-        Sig --> SigResult{"Result"}
-        SigResult -->|good| IsoQ
-        SigResult -->|bad| Abort
-        SigResult -->|cannot run| Prompt{"Interactive terminal?"}
-        Prompt -->|no| Abort
-        Prompt -->|yes| Answer{"Continue?"}
-        Answer -->|n| Abort
-        Answer -->|y| IsoQ
-        IsoQ -->|yes| Hash{"ISO hash matches checksum file?"}
-        IsoQ -->|no| IsoDL["Download ISO into CACHE_DIR"]
-        IsoDL --> Hash
-        Hash -->|no| Abort
-        Hash -->|yes| Verified(["Cached artifacts verified"])
-    end
-
-    subgraph BUILD["build.sh"]
-        BuildEntry["Unpack the ISO into BUILD_DIR"] --> Embed["Render preseed and embed files in initrd"]
-        Embed --> Boot["Point isolinux at the auto entry and set timeout"]
-        Boot --> Repack["Rebuild the ISO with xorriso"]
-    end
-
-    Start(["sudo -E scripts/build.sh"]) --> CheckEntry
-    Valid -->|no| Abort
-    Valid -->|yes| PreClean["clean.sh removes BUILD_DIR"] --> FetchEntry
-    Verified --> BuildEntry
-    Repack --> Done(["OUTPUT_ISO"])
-    Done --> PostClean["clean.sh removes BUILD_DIR; CACHE_DIR survives"]
-```
+- Ensure `passt` is installed.
+- Check `virsh -c qemu:///session list --all`.
+- Run `mise run stop-vm`, then `mise run expunge-vm`, then `mise run start-vm` again.

@@ -1,0 +1,6 @@
+---
+# Collections used by vm-builder/test-vm.yml.
+# `mise run test-vm` installs these before running the playbook.
+collections:
+  - name: community.libvirt
+    version: ">=2.3.0"

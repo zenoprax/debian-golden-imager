@@ -1,0 +1,104 @@
+---
+# Requires the community.libvirt collection (>= 2.3.0), pinned in
+# vm-builder/requirements.yml. `mise run test-vm` installs it before the run.
+- name: Start the Debian test VM from the Packer-built image
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+
+  vars:
+    libvirt_uri: "qemu:///session"
+    vm_name: "{{ lookup('env', 'VM_NAME') | default('debian-golden-test') }}"
+    vm_memory_mb: 2048
+    vm_vcpus: 2
+    ssh_host_port: "{{ lookup('env', 'SSH_HOST_PORT') | default('2222') }}"
+    libvirt_image_dir: "{{ lookup('env', 'HOME') }}/.local/share/libvirt/images"
+    # These can be overridden via -e or use the debian.env defaults exported by mise.
+    build_dir: "{{ lookup('env', 'BUILD_DIR') | default('build-13.0.0') }}"
+    qcow2_name: "{{ lookup('env', 'QCOW2_NAME') | default('debian-13.0.0-amd64-golden.qcow2') }}"
+    packer_image: "{{ playbook_dir }}/../{{ build_dir }}/{{ qcow2_name }}"
+    golden_image: "{{ libvirt_image_dir }}/{{ qcow2_name }}"
+    vm_disk: "{{ libvirt_image_dir }}/{{ vm_name }}.qcow2"
+
+  tasks:
+    - name: Check the Packer artifact
+      ansible.builtin.stat:
+        path: "{{ packer_image }}"
+      register: packer_artifact
+
+    - name: Fail when the Packer artifact is missing
+      ansible.builtin.assert:
+        that: packer_artifact.stat.exists
+        fail_msg: "Missing {{ packer_image }}. Run 'mise run build-qcow2' before 'mise run test-vm'."
+
+    - name: Create the user libvirt image directory
+      ansible.builtin.file:
+        path: "{{ libvirt_image_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Install the golden QCOW2 into the user libvirt image directory
+      ansible.builtin.copy:
+        src: "{{ packer_image }}"
+        dest: "{{ golden_image }}"
+        mode: "0644"
+        force: false
+
+    - name: Create a writable overlay disk for the test VM
+      ansible.builtin.command:
+        cmd: "qemu-img create -f qcow2 -F qcow2 -b {{ golden_image }} {{ vm_disk }}"
+        creates: "{{ vm_disk }}"
+
+    - name: List defined libvirt guests
+      community.libvirt.virt:
+        uri: "{{ libvirt_uri }}"
+        command: list_vms
+      register: libvirt_vms
+
+    - name: Define the test VM from the overlay disk
+      community.libvirt.virt_install:
+        uri: "{{ libvirt_uri }}"
+        name: "{{ vm_name }}"
+        memory: "{{ vm_memory_mb }}"
+        vcpus: "{{ vm_vcpus }}"
+        machine: pc
+        osinfo:
+          name: debian13
+        import: true
+        disks:
+          - path: "{{ vm_disk }}"
+            format: qcow2
+            bus: virtio
+        networks:
+          - value: passt
+            port_forward:
+              - "{{ ssh_host_port }}:22"
+            address:
+              type: pci
+              domain: 0
+              bus: 0
+              slot: 3
+              function: 0
+        graphics:
+          type: spice
+          listen: 127.0.0.1
+        state: present
+      when: vm_name not in libvirt_vms.list_vms
+
+    - name: Ensure the test VM is running
+      community.libvirt.virt:
+        uri: "{{ libvirt_uri }}"
+        name: "{{ vm_name }}"
+        state: running
+
+    - name: Wait for SSH on the forwarded port
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ ssh_host_port }}"
+        timeout: 5
+        search_regex: "SSH-2.0-"
+      register: ssh_ready
+      retries: 36
+      delay: 5
+      until: ssh_ready is succeeded

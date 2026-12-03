@@ -1,0 +1,68 @@
+packer {
+  required_plugins {
+    qemu = {
+      source  = "github.com/hashicorp/qemu"
+      version = ">= 1.1.8, < 2.0.0"
+    }
+  }
+}
+
+# The golden ISO already carries preseed.cfg, post_install.sh, authorized_keys
+# and debian.env inside /install.amd/initrd.gz. No HTTP preseed server is needed.
+variable "iso_path" {
+  type        = string
+  default     = "{{ISO_PATH}}"
+  description = "Local golden install image."
+}
+
+variable "iso_checksum" {
+  type        = string
+  default     = "{{ISO_CHECKSUM}}"
+  description = "SHA256 of the golden ISO."
+}
+
+variable "ssh_private_key_file" {
+  type        = string
+  default     = "{{SSH_PRIVATE_KEY_FILE}}"
+  description = "Private key matching the authorized_keys embedded in the ISO."
+}
+
+variable "vm_name" {
+  type        = string
+  default     = "{{QCOW2_NAME}}"
+  description = "Filename of the QCOW2 produced by Packer."
+}
+
+source "qemu" "debian" {
+  iso_url      = var.iso_path
+  iso_checksum = var.iso_checksum
+
+  cpus           = 2
+  memory         = 2048
+  disk_size      = "20G"
+  disk_interface = "virtio"
+  net_device     = "virtio-net"
+
+  accelerator = "kvm"
+  headless    = false
+
+  # The ISO's default boot entry is "auto" and its initrd holds the full
+  # preseed, so the installer starts on its own and needs no keystrokes.
+  boot_wait = "5s"
+
+  ssh_username         = "{{DEBIAN_USER}}"
+  ssh_private_key_file = var.ssh_private_key_file
+  ssh_timeout          = "30m"
+
+  output_directory = "{{PACKER_STAGING_DIR}}"
+  format           = "qcow2"
+  vm_name          = var.vm_name
+
+  shutdown_command = "sudo shutdown -P now"
+}
+
+# The QCOW2 is the artifact. Use test-vm.yml to define and start a libvirt
+# guest from it; no Vagrant box is produced.
+build {
+  sources = ["source.qemu.debian"]
+}
