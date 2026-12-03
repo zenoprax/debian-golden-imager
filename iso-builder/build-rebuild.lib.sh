@@ -9,7 +9,7 @@ build_rebuild_iso() {
     tmp_iso=$out_dir/.$(basename -- "$OUTPUT_ISO").tmp
     rm -f -- "$tmp_iso"
 
-    xorriso -indev "$INPUT_ISO" -outdev "$tmp_iso" \
+    xorriso -indev "$ISO_FILE" -outdev "$tmp_iso" \
         -update_r "$XORRISO_DIR/isolinux" /isolinux \
         -update_r "$XORRISO_DIR" / \
         -boot_image any replay \

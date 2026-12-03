@@ -56,12 +56,12 @@ fetch_confirm_proceed() {
 
 # Verify the ISO checksum against the checksum file.
 fetch_verify_checksum() {
-    local iso_name=$(basename -- "$INPUT_ISO")
+    local iso_name=$(basename -- "$ISO_FILE")
     local expected=$(awk -v n="$iso_name" '{ p=$2; sub(/^\.\//, "", p); if (p == n) { print $1; exit } }' "$CHECKSUM_FILE")
     [[ -n $expected ]] || { echo "No checksum for $iso_name in $CHECKSUM_FILE" >&2; return 1; }
 
     local actual
-    read -r actual _ < <(sha256sum -- "$INPUT_ISO")
+    read -r actual _ < <(sha256sum -- "$ISO_FILE")
     [[ ${actual,,} == "${expected,,}" ]] || {
         echo "Checksum mismatch for $iso_name: expected $expected, got $actual" >&2
         return 1

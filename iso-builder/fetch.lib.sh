@@ -41,7 +41,7 @@ fetch_all() {
         echo "Skipping signature verification"
     fi
 
-    fetch_ensure_cached "$ISO_URL" "$INPUT_ISO" || {
+    fetch_ensure_cached "$ISO_URL" "$ISO_FILE" || {
         echo "Could not retrieve the ISO from $ISO_URL" >&2
         return 1
     }

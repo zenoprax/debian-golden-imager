@@ -8,11 +8,11 @@ build_unpack_iso() {
     isolinux=$iso_tree/isolinux
 
     mkdir -p -- "$iso_tree"
-    xorriso -osirrox on -indev "$INPUT_ISO" -extract / "$iso_tree" >/dev/null
+    xorriso -osirrox on -indev "$ISO_FILE" -extract / "$iso_tree" >/dev/null
     chmod -R u+w -- "$iso_tree"
 
     [[ -f $initrd && -d $isolinux ]] || {
-        echo "Not a Debian amd64 netinst ISO: $INPUT_ISO" >&2
+        echo "Not a Debian amd64 netinst ISO: $ISO_FILE" >&2
         return 1
     }
 
