@@ -66,18 +66,16 @@ ssh -i $SSH_PRIVATE_KEY_FILE -p 2222 ansible@localhost
 
 Override any of the following at runtime via environment variables.
 
-| Variable               | Default                                                    | Description                |
-| ---------------------- | ---------------------------------------------------------- | -------------------------- |
-| `DEB_VERSION`          | `13.0.0`                                                   | Debian release version     |
-| `BUILD_DIR`            | `build-13.0.0`                                             | Versioned output directory |
-| `ISO_SRC_DIR`          | `build-13.0.0/iso-src`                                     | ISO and verification data  |
-| `XORRISO_DIR`          | `build-13.0.0/.xorriso`                                    | Unpacked ISO work tree     |
-| `SKIP_SIGNING`         | `false`                                                    | Skip GPG signature verify  |
-| `DEBIAN_USER`          | `ansible`                                                  | Non-root user in the image |
-| `SSH_PRIVATE_KEY_FILE` | `~/.ssh/id_ed25519_ansible`                                | Packer/Ansible SSH key     |
-| `ANSIBLE_PLAYBOOK`     | `vm-builder/test-vm.yml`                                   | Ansible playbook for test  |
-| `VM_NAME`              | `debian-13.0.0-amd64-golden-test`                          | Test VM name               |
-| `SSH_HOST_PORT`        | `2222`                                                     | Host port for guest SSH    |
+| Variable               | Examples using all existing default values  | Description                |
+| ---------------------- | ------------------------------------------- | -------------------------- |
+| `DEB_VERSION`          | `13.0.0`                                    | Debian release version     |
+| `BUILD_DIR`            | `build-13.0.0`                              | Versioned output directory |
+| `SKIP_SIGNING`         | `false`                                     | Skip GPG signature verify  |
+| `DEBIAN_USER`          | `ansible`                                   | Non-root user in the image |
+| `SSH_PRIVATE_KEY_FILE` | `~/.ssh/id_ed25519_ansible`                 | Packer/Ansible SSH key     |
+| `ANSIBLE_PLAYBOOK`     | `vm-builder/test-vm.yml`                    | Ansible playbook for test  |
+| `VM_NAME`              | `debian-13.0.0-amd64-golden-test`           | Test VM name               |
+| `SSH_HOST_PORT`        | `2222`                                      | Host port for guest SSH    |
 
 The remaining variables in `config/debian.env` are either derived from the above, hardcoded paths, or internal constants (e.g., `DEB_ARCH=amd64`, `DEB_ISO_TYPE=netinst`, `BOOT_TIMEOUT=5`).
 
